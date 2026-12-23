@@ -58,6 +58,7 @@ An update also carries the sync engine. When the app's engine is newer than the 
 - The menu bar icon also shows the status and has **Sync now**. Clicking the Dock icon brings the main window back. Closing the window keeps the app running and syncing.
 - While the app runs it syncs on a schedule (every 15 minutes by default) and when the Mac wakes. The interval, **Open at login** and the language are in **Settings**.
 - When a skill or mod description is in another language than the app's, macOS 15 or later translates it on the Mac (the Translation framework).
+- A setting taken out of the shared ones is taken out on the other Macs too. Where it was changed in the meantime, the app asks which one to keep.
 - A **Receive only** PC only receives and never uploads anything (sharing or unsharing items, one-time approvals and reverting are hidden).
 
 ## Terminal installer

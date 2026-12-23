@@ -55,6 +55,25 @@ class MergeTest(TempCase):
         self.assertEqual(r.new_shared["effortLevel"], "low")
         self.assertEqual(r.new_base[("effortLevel",)], "xhigh")
 
+    def test_key_removed_from_shared_is_removed_locally(self):
+        old, new = "superpowers@claude-plugins-official", "superpowers@superpowers-marketplace"
+        before = dict(SHARED, enabledPlugins={old: True})
+        after = dict(SHARED, enabledPlugins={new: True})
+        local = dict(PERSONAL_SETTINGS, enabledPlugins={old: True, "corp@corp": True})
+        paths = managed_paths(after, SHARED_SKILLS, local, base_of(before))
+        r = merge(base_of(before), local, after, paths)
+        self.assertEqual(r.new_local["enabledPlugins"], {new: True, "corp@corp": True})
+        self.assertNotIn(("enabledPlugins", old), r.new_base)
+        self.assertEqual(r.conflicts, [])
+
+    def test_key_removed_from_shared_but_changed_here_is_conflict(self):
+        shared = {k: v for k, v in SHARED.items() if k != "theme"}
+        local = dict(PERSONAL_SETTINGS, theme="light")
+        paths = managed_paths(shared, SHARED_SKILLS, local, base_of(SHARED))
+        r = merge(base_of(SHARED), local, shared, paths)
+        self.assertEqual(r.conflicts, [{"path": ["theme"], "local": "light", "remote": None}])
+        self.assertEqual(r.new_local["theme"], "light")
+
     def test_known_deletion_in_base_is_not_a_first_install(self):
         from claude_sync.settings_merge import DELETE, decode_base, encode_base
         stored = json.loads(json.dumps(encode_base({("skillOverrides", "design"): DELETE})))

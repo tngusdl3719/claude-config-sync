@@ -24,6 +24,9 @@ def settings_needs_approval(old: dict, new: dict) -> List[List[str]]:
             out.append(list(path))
         elif path == ("permissions", "defaultMode"):
             out.append(list(path))
+    if any(path[0] == "enabledPlugins" for path in out):
+        # A swap is one change: rejecting the new plugin brings the removed one back.
+        out += [list(path) for path in sorted(before) if path[0] == "enabledPlugins" and path not in after]
     return out
 
 

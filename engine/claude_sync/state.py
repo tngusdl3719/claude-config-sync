@@ -31,6 +31,8 @@ class State:
     folder_path: Optional[str] = None
     # JSON-encoded settings path -> value last applied on this PC
     baseline: Dict[str, Any] = field(default_factory=dict)
+    # The storage's commit this PC last took in or sent: only a setting it holds can have been removed since.
+    applied_remote: Optional[str] = None
     conflicts: List[dict] = field(default_factory=list)
     blocked: List[dict] = field(default_factory=list)
     allow_once: Optional[str] = None

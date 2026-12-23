@@ -42,6 +42,13 @@ def edit_settings(p, **changes):
         json.dump(data, f, indent=2)
 
 
+def edit_shared(p, **changes):
+    """Edits the shared settings by hand; None takes a key out."""
+    data = read_json(p.shared_settings())
+    data.update(changes)
+    write(p.shared_settings(), json.dumps({k: v for k, v in data.items() if v is not None}, indent=2) + "\n")
+
+
 class World(TempCase):
     def setUp(self):
         super().setUp()
@@ -95,6 +102,98 @@ class SyncTest(World):
         after = read_json(b.settings)
         for key in ("hooks", "statusLine", "autoMode"):
             self.assertEqual(after[key], before[key])
+
+    def test_a_plugin_swapped_on_one_pc_is_swapped_on_the_other(self):
+        old, new = "superpowers@claude-plugins-official", "superpowers@superpowers-marketplace"
+        edit_shared(self.a, enabledPlugins={old: True})
+        run_sync(self.a, auto=False, now=NOW + 1)
+        b = join(make_home(self.root, "b"), self.remote, "pc-b")
+        run_sync(b, auto=False, now=NOW + 2)
+        edit_settings(b, enabledPlugins={old: True, "corp@corp": True})
+        edit_settings(self.a, enabledPlugins={new: True})
+        edit_shared(self.a, enabledPlugins={new: True})
+        run_sync(self.a, auto=False, now=NOW + 3)
+        s = run_sync(b, auto=False, now=NOW + 4)
+        self.assertEqual(s.last_result, "ok", s.last_error)
+        self.assertEqual(read_json(b.settings)["enabledPlugins"], {new: True, "corp@corp": True})
+        self.assertEqual(json.loads(remote_file(self.remote, "settings.json"))["enabledPlugins"], {new: True})
+
+    def test_a_missing_shared_settings_file_removes_nothing_here(self):
+        edit_settings(self.a, skillOverrides={"brand": "off"})
+        run_sync(self.a, auto=False, now=NOW + 1)
+        b = join(make_home(self.root, "b"), self.remote, "pc-b")
+        run_sync(b, auto=False, now=NOW + 2)
+        git(self.a, "rm", "-q", "settings.json")
+        run_sync(self.a, auto=False, now=NOW + 3)
+        self.assertNotIn("settings.json", remote_files(self.remote))
+        for p in (self.a, b):
+            s = run_sync(p, auto=False, now=NOW + 4)
+            self.assertEqual(s.last_result, "ok", s.last_error)
+            local = read_json(p.settings)
+            self.assertEqual((local["theme"], local["effortLevel"]), ("dark", "xhigh"))
+            self.assertEqual(local["skillOverrides"]["brand"], "off")
+
+    def test_a_missing_shared_settings_file_is_not_made_anew_from_one_key(self):
+        b = join(make_home(self.root, "b"), self.remote, "pc-b")
+        run_sync(b, auto=False, now=NOW + 1)
+        git(self.a, "rm", "-q", "settings.json")
+        edit_settings(self.a, skillOverrides={"brand": "off"})
+        run_sync(self.a, auto=False, now=NOW + 2)
+        self.assertNotIn("settings.json", remote_files(self.remote))
+        run_sync(b, auto=False, now=NOW + 3)
+        for p in (self.a, b):
+            local = read_json(p.settings)
+            self.assertEqual((local["theme"], local["effortLevel"]), ("dark", "xhigh"))
+
+    def test_a_change_made_while_the_shared_settings_file_was_missing_survives(self):
+        b = join(make_home(self.root, "b"), self.remote, "pc-b")
+        run_sync(b, auto=False, now=NOW + 1)
+        kept = read_json(self.a.shared_settings())
+        git(self.a, "rm", "-q", "settings.json")
+        run_sync(self.a, auto=False, now=NOW + 2)
+        run_sync(b, auto=False, now=NOW + 3)
+        edit_settings(b, theme="light")
+        run_sync(b, auto=False, now=NOW + 4)
+        write(self.a.shared_settings(), json.dumps(kept))
+        run_sync(self.a, auto=False, now=NOW + 5)
+        s = run_sync(b, auto=False, now=NOW + 6)
+        self.assertEqual(s.last_result, "ok", s.last_error)
+        self.assertEqual(read_json(b.settings)["theme"], "light")
+
+    def test_a_key_that_never_left_stays_here_when_taken_out_of_shared(self):
+        save_words(self.a, ["corp"])
+        edit_settings(self.a, apiKeyHelper="/opt/corp/helper")
+        edit_shared(self.a, apiKeyHelper="/opt/corp/helper")
+        self.assertEqual(run_sync(self.a, auto=False, now=NOW + 1).last_result, "blocked")
+        edit_shared(self.a, apiKeyHelper=None)
+        s = run_sync(self.a, auto=False, now=NOW + 2)
+        self.assertEqual(s.last_result, "ok", s.last_error)
+        self.assertEqual(read_json(self.a.settings)["apiKeyHelper"], "/opt/corp/helper")
+
+    def test_a_key_removed_right_after_this_pc_sent_it_is_removed_here(self):
+        b = join(make_home(self.root, "b"), self.remote, "pc-b")
+        edit_settings(self.a, language="ko")
+        edit_shared(self.a, language="ko")
+        run_sync(self.a, auto=False, now=NOW + 1)
+        run_sync(b, auto=False, now=NOW + 2)
+        edit_shared(b, language=None)
+        run_sync(b, auto=False, now=NOW + 3)
+        run_sync(self.a, auto=False, now=NOW + 4)
+        self.assertNotIn("language", read_json(self.a.settings))
+        self.assertNotIn("language", read_json(b.settings))
+
+    def test_a_removal_reaches_a_pc_whose_record_an_older_engine_wrote(self):
+        b = join(make_home(self.root, "b"), self.remote, "pc-b")
+        run_sync(b, auto=False, now=NOW + 1)
+        s = load_state(b)
+        s.applied_remote = None
+        save_state(b, s)
+        data = read_json(self.a.settings)
+        data.pop("theme")
+        write(self.a.settings, json.dumps(data))
+        run_sync(self.a, auto=False, now=NOW + 2)
+        run_sync(b, auto=False, now=NOW + 3)
+        self.assertNotIn("theme", read_json(b.settings))
 
     def test_file_conflict_keeps_ours_and_records_pending(self):
         b = join(make_home(self.root, "b"), self.remote, "pc-b")

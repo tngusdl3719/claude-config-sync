@@ -81,6 +81,12 @@ class ApprovalTest(TempCase):
             [["enabledPlugins", "b@m"], ["permissions", "defaultMode"]],
         )
 
+    def test_a_plugin_swap_is_approved_as_one_change(self):
+        old = {"enabledPlugins": {"a@m": True}, "theme": "dark"}
+        self.assertEqual(settings_needs_approval(old, {"enabledPlugins": {"a@n": True}}),
+                         [["enabledPlugins", "a@n"], ["enabledPlugins", "a@m"]])
+        self.assertEqual(settings_needs_approval(old, {"enabledPlugins": {}}), [], "a removal alone runs nothing")
+
     def _two_clones(self):
         remote = make_remote(self.root)
         a = Paths(make_home(self.root, "a"))

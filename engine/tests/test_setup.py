@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 
 from helpers import TempCase, make_home, make_remote, read_json, run, write
 from test_sync import remote_file, remote_files
@@ -111,6 +112,22 @@ class SetupTest(TempCase):
         self.assertEqual(out["result"], "ok", out)
         with open(b.claude_md, encoding="utf-8") as f:
             self.assertEqual(f.read().count(IMPORT_LINE), 1)
+
+    def test_another_storage_does_not_remove_what_the_old_one_shared(self):
+        b = self._company()
+        setup(b, pc="pc-b", words=[], now=2.0)
+        os.makedirs(os.path.join(self.root, "second"))
+        second = make_remote(os.path.join(self.root, "second"))
+        c = Paths(make_home(self.root, "c"))
+        init(c, remote=second, pc="pc-c", skills=[], mods=[], keys=["effortLevel"], claude_md="move", now=3.0)
+        before = read_json(b.settings)
+        shutil.rmtree(b.shared)
+        run(["git", "clone", "-q", second, b.shared])
+        out = setup(b, pc="pc-b", words=[], now=4.0)
+        self.assertEqual(out["result"], "ok", out)
+        after = read_json(b.settings)
+        for key in ("theme", "enabledPlugins", "permissions", "effortLevel"):
+            self.assertEqual(after[key], before[key])
 
     def test_setup_reports_missing_plugins_and_managed_keys(self):
         b = self._company()

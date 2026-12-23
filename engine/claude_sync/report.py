@@ -152,7 +152,9 @@ def status(p: Paths) -> dict:
     local = read_settings(p.settings)
     shared = read_settings(p.shared_settings())
     skills = shared_names(p, "skills")
-    paths = sorted(managed_paths(shared, set(skills), local))
+    # A setting another PC removed and this one changed is shared still, until the conflict is settled.
+    held = {tuple(c["path"]) for c in s.conflicts if c.get("kind") == "setting"}
+    paths = sorted(managed_paths(shared, set(skills), local) | held)
     base = decode_base(s.baseline)
     settings_state = state_of("settings.json")
     if has_setting_conflict:

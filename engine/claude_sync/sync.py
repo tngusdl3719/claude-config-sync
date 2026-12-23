@@ -93,7 +93,20 @@ def ensure_gitignore(p: Paths) -> None:
         git(p, "rm", "-q", "--cached", "--", *tracked)
 
 
+def settings_file_missing(p: Paths, s: State) -> bool:
+    """The shared settings file this PC knew is gone. That says nothing about single settings: they are
+    left as they are, and no new file with only a few of them is made, until the file is back."""
+    return bool(s.baseline) and not os.path.exists(p.shared_settings())
+
+
 def capture(p: Paths, s: State) -> None:
+    if not settings_file_missing(p, s):
+        capture_settings(p, s)
+    if git(p, "status", "--porcelain").stdout.strip():
+        commit_all(p, s.pc_name, summarize(p))
+
+
+def capture_settings(p: Paths, s: State) -> None:
     local = read_settings(p.settings)
     shared = read_settings(p.shared_settings())
     base = decode_base(s.baseline)
@@ -107,8 +120,6 @@ def capture(p: Paths, s: State) -> None:
             else:
                 base[path] = value
         s.baseline = encode_base(base)
-    if git(p, "status", "--porcelain").stdout.strip():
-        commit_all(p, s.pc_name, summarize(p))
 
 
 def _merge_settings_file(base: dict, ours: dict, theirs: dict, conflicts: List[dict], remote: str) -> dict:
@@ -204,13 +215,25 @@ def merge_remote(p: Paths, s: State, remote: str) -> None:
     s.conflicts = [c for c in s.conflicts if c["id"] not in known] + found
 
 
+def agreed(p: Paths, s: State, shared: dict) -> Dict[tuple, Any]:
+    """The baseline without settings that are out of shared though the storage, as this PC last saw it, never
+    held them: put into shared here but not sent (blocked, offline), or known from another storage. Nobody
+    removed those, so they stay on this PC."""
+    there = set(flatten(shared))
+    if s.applied_remote:
+        there |= set(flatten(approval.shared_settings_at(p, s.applied_remote)))
+    return {path: v for path, v in decode_base(s.baseline).items() if v is DELETE or path in there}
+
+
 def apply_local(p: Paths, s: State) -> None:
     local = read_settings(p.settings)
     shared = read_settings(p.shared_settings())
     mods = shared_names(p, "mods")
-    paths = managed_paths(shared, set(shared_names(p, "skills")), local, decode_base(s.baseline))
+    missing = settings_file_missing(p, s)
+    before = agreed(p, s, shared)
+    paths = set() if missing else managed_paths(shared, set(shared_names(p, "skills")), local, before)
     held = {tuple(c["path"]) for c in s.conflicts if c.get("kind") == "setting"}
-    r = merge(decode_base(s.baseline), local, shared, paths - held)
+    r = merge(before, local, shared, paths - held)
     new_conflicts = [{
         "id": "setting:%s" % "/".join(c["path"]), "kind": "setting", "path": c["path"],
         "local": c["local"], "remote": c["remote"], "remote_sha": ref(p, REMOTE),
@@ -225,7 +248,8 @@ def apply_local(p: Paths, s: State) -> None:
             base[path] = old[path]
         else:
             base.pop(path, None)
-    s.baseline = encode_base(base)
+    if not missing:
+        s.baseline = encode_base(base)
     if r.overwritten:
         s.overwritten = s.overwritten + r.overwritten
 
@@ -242,6 +266,7 @@ def apply_local(p: Paths, s: State) -> None:
         write_shared_settings(p, apply_patch(shared, r.shared_patch))
     s.collisions = reconcile(p)
     ensure_import(p)
+    s.applied_remote = ref(p, REMOTE)
 
 
 def squash(p: Paths, s: State, remote: Optional[str], current: str) -> Optional[str]:
@@ -280,6 +305,7 @@ def push(p: Paths, s: State, now: float) -> None:
         s.last_result = "offline"
         s.last_error = error
         return
+    s.applied_remote = ref(p, REMOTE)
     s.blocked = []
     s.allow_once = None
     s.last_push = now
@@ -327,6 +353,8 @@ def _run(p: Paths, s: State, now: float) -> None:
         return
     remote = ref(p, REMOTE)
     if remote is not None:
+        if s.applied_remote is None:  # not recorded before 0.7.1; what this PC has of the storage is the same commit
+            s.applied_remote = git(p, "merge-base", "HEAD", remote, check=False).stdout.strip() or None
         if s.require_approval:
             info = approval.incoming_requiring_approval(p, head(p), remote, s.pc_name)
             if info is not None and info["remote"] != s.approved_remote:

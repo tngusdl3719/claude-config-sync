@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 from helpers import HERE, make_home, read_json, write
-from test_sync import NOW, World, edit_settings, join, remote_file, remote_files
+from test_sync import NOW, World, edit_settings, edit_shared, join, remote_file, remote_files
 
 from claude_sync import actions, report
 from claude_sync.blocklist import save_words
@@ -246,6 +246,62 @@ class ActionsTest(World):
         with open(b.shared_claude_md(), encoding="utf-8") as f:
             self.assertEqual(f.read(), "공용 v1\n")
         self.assertEqual(s.blocked, [])
+
+    def test_discard_blocked_leaves_this_pcs_own_setting(self):
+        save_words(self.a, ["corp"])
+        edit_settings(self.a, apiKeyHelper="/opt/corp/helper")
+        edit_shared(self.a, apiKeyHelper="/opt/corp/helper")
+        self.assertEqual(run_sync(self.a, auto=False, now=NOW + 1).last_result, "blocked")
+        s = actions.discard_blocked(self.a)
+        self.assertEqual(s.last_result, "ok", s.last_error)
+        self.assertEqual(read_json(self.a.settings)["apiKeyHelper"], "/opt/corp/helper")
+
+    def test_discard_blocked_leaves_a_skill_override_made_meanwhile(self):
+        save_words(self.a, ["corp-host"])
+        write(self.a.shared_claude_md(), "공용 v1\ncorp-host\n")
+        edit_settings(self.a, skillOverrides={"brand": "off"})
+        self.assertEqual(run_sync(self.a, auto=False, now=NOW + 1).last_result, "blocked")
+        s = actions.discard_blocked(self.a)
+        self.assertEqual(s.last_result, "ok", s.last_error)
+        self.assertEqual(read_json(self.a.settings)["skillOverrides"], {"brand": "off"})
+        self.assertEqual(json.loads(remote_file(self.remote, "settings.json"))["skillOverrides"], {"brand": "off"})
+
+    def test_rejecting_a_plugin_swap_brings_the_old_plugin_back_everywhere(self):
+        old, new = "sp@official", "sp@market"
+        edit_settings(self.a, enabledPlugins={old: True})
+        edit_shared(self.a, enabledPlugins={old: True})
+        run_sync(self.a, auto=False, now=NOW + 1)
+        b = self._b()
+        s = load_state(self.a)
+        s.require_approval = True
+        save_state(self.a, s)
+        edit_settings(b, enabledPlugins={new: True})
+        edit_shared(b, enabledPlugins={new: True}, theme=None)
+        run_sync(b, auto=False, now=NOW + 2)
+        s = run_sync(self.a, auto=False, now=NOW + 3)
+        self.assertEqual(s.last_result, "needs_approval")
+        s = actions.reject(self.a)
+        self.assertEqual(s.last_result, "ok", s.last_error)
+        self.assertNotIn("theme", read_json(self.a.settings), "the rest of the change still arrives")
+        run_sync(b, auto=False, now=NOW + 4)
+        for p in (self.a, b):
+            plugins = read_json(p.settings)["enabledPlugins"]
+            self.assertTrue(plugins.get(old))
+            self.assertNotIn(new, plugins)
+
+    def test_status_shows_a_removed_setting_in_conflict_as_shared(self):
+        b = self._b()
+        actions.set_sync_mode(b, "receive-only")
+        edit_settings(b, theme="light")
+        data = read_json(self.a.settings)
+        data.pop("theme")
+        write(self.a.settings, json.dumps(data))
+        run_sync(self.a, auto=False, now=NOW + 1)
+        s = run_sync(b, auto=False, now=NOW + 2)
+        self.assertEqual([(c["path"], c["remote"]) for c in s.conflicts], [(["theme"], None)])
+        out = report.status(b)
+        self.assertIn("theme", out["items"]["settings"]["keys"])
+        self.assertNotIn("theme", out["local_only"]["settings"])
 
     def test_log_lists_pc_and_files(self):
         b = self._b()

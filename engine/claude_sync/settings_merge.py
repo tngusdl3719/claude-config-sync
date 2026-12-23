@@ -76,10 +76,10 @@ def apply_patch(d: dict, patch: Dict[Path, Any]) -> dict:
 
 def managed_paths(shared: dict, shared_skills: Set[str], local: dict,
                   base: Optional[Dict[Path, Any]] = None) -> Set[Path]:
-    # A remembered deletion (receive-only "keep") stays managed although shared no longer has it.
-    remembered = [path for path, value in (base or {}).items() if value is DELETE]
+    # A key the base knows stays managed after it leaves shared, so its removal reaches this PC too
+    # (and a remembered deletion, a receive-only "keep", is not forgotten).
     paths: Set[Path] = set()
-    for path in list(flatten(shared)) + remembered:
+    for path in list(flatten(shared)) + list(base or {}):
         if path in NEVER:
             continue
         if path[0] == "skillOverrides" and path[1] not in shared_skills:
